@@ -103,8 +103,6 @@ jobs:
           cache-from: type=gha,scope=${{matrix.module}}
           cache-to: type=gha,mode=max,scope=${{matrix.module}}
 
-
-
   final-check-job:
     name: final-verification-check
     runs-on: ubuntu-24.04

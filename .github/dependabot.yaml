@@ -1,0 +1,56 @@
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    commit-message:
+      prefix: "ci"
+    schedule:
+      interval: "weekly"
+      day: monday
+    groups:
+      ga-actions:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "docker"
+    directories:
+      - "/sales-api"
+      - "/fulfillment-worker"
+    commit-message:
+      prefix: "build"
+    schedule:
+      interval: "weekly"
+      day: monday
+    ignore:
+      - dependency-name: "eclipse-temurin"
+        update-types:
+          - "version-update:semver-major"
+    groups:
+      java-base:
+        patterns:
+          - "eclipse-temurin*"
+
+  - package-ecosystem: "maven"
+    directories:
+        - "/sales-api"
+        - "/fulfillment-worker"
+    commit-message:
+      prefix: "build"
+    schedule:
+      interval: "weekly"
+      day: monday
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+    groups:
+      mvn-versions-group:
+        patterns:
+          - "*"
+        update-types:
+          - "minor" # 1.4.1 -> 1.5.0
+          - "patch" # smaller changes 1.4.0 -> 1.4.1
+
