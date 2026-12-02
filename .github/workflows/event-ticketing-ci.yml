@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [sales-api,fulfillment-worker]
+        module: [ sales-api,fulfillment-worker ]
     steps:
       - name: checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,14 +58,66 @@ jobs:
           retention-days: 3
           if-no-files-found: warn
 
+  build-image:
+    name: ${{matrix.module}}-image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    needs: verify-job
+    timeout-minutes: 15
+    env:
+      TAG_WITH_VERSION: ghcr.io/${{github.repository}}-${{matrix.module}}:${{github.sha}}
+      TAG_LATEST: ghcr.io/${{github.repository}}-${{matrix.module}}:latest
+    if: success()
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [ sales-api,fulfillment-worker ]
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: prepare tags
+        id: tags-preparation
+        run: |
+          echo "TAG_WITH_VERSION=${TAG_WITH_VERSION,,}" >> "$GITHUB_OUTPUT"
+          echo "TAG_LATEST=${TAG_LATEST,,}" >> "$GITHUB_OUTPUT"
+      - name: set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: login to ghcr
+        if: ${{github.ref == 'refs/heads/main'}}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{github.actor}}
+          password: ${{secrets.GITHUB_TOKEN}}
+          registry: ghcr.io
+      - name: build and push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{matrix.module}}
+          push: ${{github.ref == 'refs/heads/main'}}
+          file: ${{matrix.module}}/Dockerfile
+          tags: |
+            ${{steps.tags-preparation.outputs.TAG_WITH_VERSION}}
+            ${{steps.tags-preparation.outputs.TAG_LATEST}}
+          cache-from: type=gha,scope=${{matrix.module}}
+          cache-to: type=gha,mode=max,scope=${{matrix.module}}
+
+
+
   final-check-job:
     name: final-verification-check
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     needs:
       - verify-job
+      - build-image
     if: ${{!cancelled()}}
+    env:
+      RESULTS: ${{toJSON(needs)}}
     steps:
-      - name: exit with error
-        if: ${{needs.verify-job.result != 'success'}}
-        run: exit 1
+      - name: check if all success
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          all_success=$(echo "$RESULTS" | jq 'all(.[]; .result == "success")')
+          if [[ "$all_success" != "true" ]]; then exit 1; fi
