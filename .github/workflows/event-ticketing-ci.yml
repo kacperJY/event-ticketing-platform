@@ -39,6 +39,7 @@ jobs:
           java-version: '25'
           distribution: temurin
           cache: maven
+          cache-dependency-path: ${{matrix.module}}/pom.xml
       - name: check java and maven wrapper version
         working-directory: ${{matrix.module}}
         run: |
