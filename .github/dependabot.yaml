@@ -46,6 +46,9 @@ updates:
       - dependency-name: "*"
         update-types:
           - "version-update:semver-major"
+      - dependency-name: "org.springframework.boot:spring-boot-starter-parent"     # Spring Boot 4.2 requires migrating spring-boot-starter-amqp to spring-boot-starter-rabbitmq; planned in issue #<nr>
+        update-types:
+          - "version-update:semver-minor"
     groups:
       mvn-versions-group:
         patterns:
