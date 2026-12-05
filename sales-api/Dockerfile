@@ -1,20 +1,15 @@
-FROM eclipse-temurin:25-jdk AS maven-build
-RUN useradd --no-log-init -ms /bin/bash dockerUser \
-    && chown dockerUser:dockerUser /opt
-USER dockerUser
-COPY --chown=dockerUser:dockerUser pom.xml opt/pom.xml
-COPY --chown=dockerUser:dockerUser mvnw opt/mvnw
-COPY --chown=dockerUser:dockerUser .mvn opt/.mvn
+FROM eclipse-temurin:25-jdk-alpine AS maven-build
 WORKDIR /opt
+COPY pom.xml ./pom.xml
+COPY mvnw ./mvnw
+COPY .mvn ./.mvn
 RUN ./mvnw dependency:go-offline --no-transfer-progress --batch-mode
-COPY --chown=dockerUser:dockerUser src ./src
+COPY src ./src
 RUN ./mvnw package -DskipTests --no-transfer-progress --batch-mode
 
-FROM eclipse-temurin:25-jre AS runtime
-RUN useradd --no-log-init -ms /bin/bash appUser \
-    && chown appUser:appUser /opt
-COPY --chown=appUser:appUser --from=maven-build /opt/target/sales-api.jar /opt/sales-api.jar
-USER appUser
+FROM eclipse-temurin:25-jre-alpine AS runtime
 WORKDIR /opt
+RUN adduser -D dockerUser
+COPY --chmod=444 --from=maven-build /opt/target/sales-api.jar ./sales-api.jar
+USER dockerUser
 ENTRYPOINT ["java","-jar","sales-api.jar"]
-

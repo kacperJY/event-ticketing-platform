@@ -8,27 +8,115 @@ on:
       - main
   workflow_dispatch:
 
+defaults:
+  run:
+    shell:
+      bash
+
+concurrency:
+  group: ${{github.workflow}}-${{github.ref}}
+  cancel-in-progress: ${{github.event_name == 'pull_request'}}
+
+permissions:
+  contents: read
+
+
 jobs:
-  verify:
-    runs-on: ubuntu-latest
+  verify-job:
+    name: ${{matrix.module}}-verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [ sales-api,fulfillment-worker ]
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-      - name: Starting message
-        run: echo "Started Sales API CI triggered by ${{github.event_name}} event."
-      - name: Set up Java 25
-        uses: actions/setup-java@v5
+      - name: checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: setup java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
+          java-version: '25'
           distribution: temurin
-          java-version: "25"
-          architecture: x64
           cache: maven
-          cache-dependency-path: sales-api/pom.xml
-      - name: Verify sales-api
-        working-directory: sales-api
-        run: ./mvnw --batch-mode --no-transfer-progress verify
-      - name: Verify fulfillment-worker
-        working-directory: fulfillment-worker
-        run: ./mvnw --batch-mode --no-transfer-progress verify
+          cache-dependency-path: ${{matrix.module}}/pom.xml
+      - name: check java and maven wrapper version
+        working-directory: ${{matrix.module}}
+        run: |
+          java -version
+          ./mvnw -v
+      - name: verify project
+        working-directory: ${{matrix.module}}
+        run: ./mvnw verify -B -ntp
+      - name: send verify reports
+        if: ${{!cancelled()}}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: |
+            ${{matrix.module}}/target/failsafe-reports
+            ${{matrix.module}}/target/surefire-reports
+          name: ${{matrix.module}}-reports-artifact
+          retention-days: 3
+          if-no-files-found: warn
 
+  build-image:
+    name: ${{matrix.module}}-image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    needs: verify-job
+    timeout-minutes: 15
+    env:
+      TAG_WITH_VERSION: ghcr.io/${{github.repository}}-${{matrix.module}}:${{github.sha}}
+      TAG_LATEST: ghcr.io/${{github.repository}}-${{matrix.module}}:latest
+    if: success()
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [ sales-api,fulfillment-worker ]
+    steps:
+      - name: checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: prepare tags
+        id: tags-preparation
+        run: |
+          echo "TAG_WITH_VERSION=${TAG_WITH_VERSION,,}" >> "$GITHUB_OUTPUT"
+          echo "TAG_LATEST=${TAG_LATEST,,}" >> "$GITHUB_OUTPUT"
+      - name: set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: login to ghcr
+        if: ${{github.ref == 'refs/heads/main'}}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          username: ${{github.actor}}
+          password: ${{secrets.GITHUB_TOKEN}}
+          registry: ghcr.io
+      - name: build and push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{matrix.module}}
+          push: ${{github.ref == 'refs/heads/main'}}
+          file: ${{matrix.module}}/Dockerfile
+          tags: |
+            ${{steps.tags-preparation.outputs.TAG_WITH_VERSION}}
+            ${{steps.tags-preparation.outputs.TAG_LATEST}}
+          cache-from: type=gha,scope=${{matrix.module}}
+          cache-to: type=gha,mode=max,scope=${{matrix.module}}
 
+  final-check-job:
+    name: final-verification-check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs:
+      - verify-job
+      - build-image
+    if: ${{!cancelled()}}
+    env:
+      RESULTS: ${{toJSON(needs)}}
+    steps:
+      - name: check if all success
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          all_success=$(echo "$RESULTS" | jq 'all(.[]; .result == "success")')
+          if [[ "$all_success" != "true" ]]; then exit 1; fi
